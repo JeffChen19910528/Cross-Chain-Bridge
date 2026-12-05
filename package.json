@@ -1,11 +1,21 @@
 {
   "name": "cross-chain-bridge",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "A minimal cross-chain message bridge: two local Hardhat chains plus a relayer that forwards MessageSent events between them.",
-  "main": "relayer.js",
+  "type": "module",
+  "main": "src/relayer/main.js",
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "scripts": {
-    "relayer": "node relayer.js",
-    "test": "echo \"No automated tests yet — see readme.md for the manual test flow.\" && exit 0"
+    "compile": "hardhat build",
+    "node:a": "hardhat node --port 8545 --chain-id 1337",
+    "node:b": "hardhat node --port 8546 --chain-id 1338",
+    "deploy": "node scripts/deploy.js",
+    "send": "node scripts/send.js",
+    "relayer": "node src/relayer/main.js",
+    "test": "hardhat build && node --test --test-concurrency=1 \"test/*.test.js\"",
+    "stress": "hardhat build && node scripts/stress.js"
   },
   "keywords": [
     "blockchain",
@@ -18,6 +28,14 @@
   "license": "ISC",
   "dependencies": {
     "dotenv": "^16.6.1",
-    "ethers": "^5.8.0"
+    "ethers": "^6.17.0"
+  },
+  "devDependencies": {
+    "@openzeppelin/contracts": "^5.6.1",
+    "hardhat": "^3.24.0"
+  },
+  "overrides": {
+    "ws": "^8.23.1",
+    "zod": "^4.6.6"
   }
 }

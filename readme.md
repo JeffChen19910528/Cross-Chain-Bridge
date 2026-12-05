@@ -1,103 +1,70 @@
-🚀 Cross-Chain Bridge 啟動與測試流程
+# 🚀 Cross-Chain Bridge
 
-一個最小可行的跨鏈訊息橋接範例：兩條本地 Hardhat 鏈 + 一個 Relayer，負責監聽事件並將訊息從一條鏈轉送到另一條鏈。
+一個最小可行的跨鏈訊息橋接範例：兩條本地 Hardhat 鏈 + 一個批次化 Relayer。
+
+安全檢測與壓力測試結果見 [docs/security-report.md](docs/security-report.md)。
 
 ## 專案結構
 
 ```
 .
-├── chainA/          Chain A 的獨立 Hardhat 專案（合約、部署、測試腳本）
-├── chainB/          Chain B 的獨立 Hardhat 專案（合約、部署、測試腳本）
-├── config.js        Relayer 的鏈設定與私鑰（讀取 .env）
-├── bridge.js         載入已部署合約的共用邏輯
-├── relayer.js        監聽兩條鏈事件並互相轉送訊息
-└── .env.example      環境變數範例
+├── contracts/MessageBridge.sol   兩條鏈共用的橋接合約
+├── src/
+│   ├── config.js, chain.js, log.js
+│   └── relayer/                  掃描 → 批次 → 送出 → 記錄進度
+├── scripts/                      deploy.js、send.js、stress.js
+└── test/                         合約安全測試與 relayer 整合測試
 ```
 
-chainA 與 chainB 是彼此獨立的 Hardhat 專案（各自的 `package.json`、`node_modules`），互不依賴；根目錄的 Relayer 只透過 `bridge_addresses.json` 與編譯後的 ABI 與它們互動，降低耦合。
+## 運作方式
 
-## 1️⃣ Install Dependencies
+1. `sendMessage(bytes)` 發出帶有遞增 `nonce` 的 `MessageSent` 事件；`messageId` 綁定兩條鏈的 chainId、兩端合約、nonce、發送者與內容。
+2. Relayer 依**區塊範圍**讀取事件（不是即時訂閱），停機期間的訊息重啟後會補送。
+3. 以 `processedStatus()` 一次查詢整批狀態，再用 `receiveMessages()` 批次送出，最多 4 筆交易同時在途。
+4. 目標鏈確認後才寫入進度檔（`.relayer-state/`）。進度檔遺失只會重新掃描，合約保證不重複處理。
 
-首先進入專案根目錄與各子專案，安裝所需套件。
+| 項目 | 複雜度 / 成本 |
+|---|---|
+| 重放檢查 | O(1)，bitmap，每 256 則共用一個 storage slot |
+| 處理 k 則訊息 | O(k) 運算，約 ⌈k/100⌉ 筆交易（原本為 k 筆） |
+| 重啟後補送 | 只掃描上次進度之後的區塊 |
+
+## 啟動流程
+
+需求：Node.js 22.13 以上。
 
 ```bash
-cd Cross-Chain-Bridge
 npm install
-
-cd chainA
-npm install
-
-cd ../chainB
-npm install
+npm run compile
 ```
 
-## 2️⃣ (可選) 設定環境變數
-
-根目錄複製一份 `.env.example` 為 `.env`，可依需求調整 RPC 位址與私鑰；未設定時會使用預設值（本地 Hardhat 節點、Hardhat 內建測試帳號私鑰）。
+（可選）`cp .env.example .env` 調整設定；本地節點不需要任何設定。
 
 ```bash
-cp .env.example .env
+npm run node:a      # Terminal 1：Chain A，port 8545，chainId 1337
+npm run node:b      # Terminal 2：Chain B，port 8546，chainId 1338
+npm run deploy      # Terminal 3：部署並互相連結兩端合約
+npm run relayer     # Terminal 3：啟動 Relayer
+npm run send -- A "Hello from A"    # Terminal 4：A → B
+npm run send -- B "Hello from B"    # Terminal 4：B → A
 ```
 
-## 3️⃣ Start Hardhat Nodes
+要在 Relayer 終端看到訊息內容，設定 `LOG_MESSAGES=true`。
 
-請開啟 兩個獨立的 Terminal 視窗，分別啟動 Chain A 與 Chain B 的本地節點。
-
-🟢 Terminal 1：Chain A
-```bash
-cd chainA
-npx hardhat node
-```
-預設使用 http://127.0.0.1:8545
-
-🔵 Terminal 2：Chain B
-```bash
-cd chainB
-npx hardhat node --port 8546
-```
-使用不同的 Port 以模擬第二條區塊鏈
-
-## 4️⃣ Deploy Contracts
-
-請再開一個新的 Terminal，將 MessageBridge 合約部署到兩條鏈上。
-
-📦 Deploy to Chain A
-```bash
-cd chainA
-npx hardhat run scripts/deploy.js --network localhost
-```
-
-📦 Deploy to Chain B
-```bash
-cd chainB
-npx hardhat run scripts/deploy.js --network localhost
-```
-
-## 5️⃣ Run the Relayer
-
-Relayer 會監聽兩條鏈的事件，並負責轉送跨鏈訊息。
+## 測試
 
 ```bash
-cd Cross-Chain-Bridge
-npm run relayer
+npm test        # 合約安全測試 + relayer 整合測試（自動啟動臨時節點）
+npm run stress  # 端到端壓力測試（1 秒出塊）
 ```
 
-📌 請確保 Chain A 與 Chain B 的節點都已正常啟動，且合約已部署
+## 上線前必讀
 
-## 6️⃣ Test the Bridge
+本專案是範例，**尚不適合承載真實資產**：
 
-最後，開啟新的 Terminal 視窗，執行測試腳本以驗證跨鏈功能。
-
-🔁 Send Message from Chain A → Chain B
-```bash
-cd chainA
-npx hardhat run scripts/test.js --network localhost
-```
-
-🔁 Send Message from Chain B → Chain A
-```bash
-cd chainB
-npx hardhat run scripts/test.js --network localhost
-```
-
-Relayer 的終端機會印出捕捉到的訊息與轉送結果。
+- 目標鏈**信任單一 Relayer**。Relayer 私鑰外洩即可偽造任意訊息。正式環境需要多簽驗證者或 light client 驗證。
+- Owner 與 Relayer 必須使用不同的私鑰，Owner 建議使用多簽錢包。
+- 設定 `fee`（`setFee`），否則任何人都能免費發訊息、讓 Relayer 付 gas。
+- 依目標鏈調整 `CONFIRMATIONS`；比確認深度更深的 reorg 無法自動復原。
+- 發現異常時 Owner 可呼叫 `pause()`。
+- 正式部署前請委託第三方審計。
